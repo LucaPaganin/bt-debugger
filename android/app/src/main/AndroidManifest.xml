@@ -9,14 +9,10 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
-    <!-- Monitor in background -->
+    <!-- Monitor in background e connessione su richiesta -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <!-- Riconnessione automatica: trigger Wi-Fi perso e riavvio dopo il boot -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-
     <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
 
     <application
@@ -41,6 +37,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Seconda icona nel cassetto delle app: un tocco e parte la connessione -->
+        <activity
+            android:name=".ConnectActivity"
+            android:exported="true"
+            android:label="Connetti Alpine"
+            android:icon="@drawable/ic_connect"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".BtMonitorService"
             android:exported="false"
@@ -50,15 +62,6 @@
             android:name=".AutoConnectService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
-
-        <receiver
-            android:name=".BootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
 
         <meta-data
             android:name="flutterEmbedding"

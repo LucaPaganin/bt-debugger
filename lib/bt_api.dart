@@ -69,9 +69,8 @@ class BtDevice {
   bool? get hfpAudio => raw['hfpAudio'] as bool?;
 }
 
-/// Stato della riconnessione automatica (lato Kotlin: AutoConnect).
+/// Stato della connessione su richiesta (lato Kotlin: AutoConnect).
 class AutoStatus {
-  final bool enabled;
   final bool serviceRunning;
   final DateTime? windowUntil;
   final String? windowReason;
@@ -83,7 +82,6 @@ class AutoStatus {
   final bool? systemConnect;
 
   const AutoStatus({
-    this.enabled = false,
     this.serviceRunning = false,
     this.windowUntil,
     this.windowReason,
@@ -96,7 +94,6 @@ class AutoStatus {
   factory AutoStatus.fromMap(Map<dynamic, dynamic> m) {
     final until = (m['windowUntil'] as num?)?.toInt();
     return AutoStatus(
-      enabled: m['enabled'] == true,
       serviceRunning: m['serviceRunning'] == true,
       windowUntil: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
       windowReason: m['windowReason'] as String?,
@@ -176,8 +173,6 @@ class BtApi {
 
   static Future<AutoStatus> getAutoConnect() async =>
       AutoStatus.fromMap(await _m.invokeMethod<Map>('getAutoConnect') ?? {});
-  static Future<AutoStatus> setAutoConnect(bool enabled) async =>
-      AutoStatus.fromMap(await _m.invokeMethod<Map>('setAutoConnect', {'enabled': enabled}) ?? {});
   static Future<void> autoConnectNow() => _m.invokeMethod('autoConnectNow');
 
   static Future<List<BtEvent>> getEvents() async {

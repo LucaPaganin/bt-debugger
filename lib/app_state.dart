@@ -42,12 +42,6 @@ class AppState extends ChangeNotifier {
     targetName = t.name;
     monitorRunning = await BtApi.isMonitorRunning();
     await refreshAuto();
-    // Se la funzione è accesa ma Android ha fermato il servizio, lo riavvia.
-    if (auto.enabled && !auto.serviceRunning) {
-      try {
-        auto = await BtApi.setAutoConnect(true);
-      } catch (_) {}
-    }
     try {
       known = decodeKnown(await BtApi.getKnownDevices());
     } catch (_) {}
@@ -70,13 +64,6 @@ class AppState extends ChangeNotifier {
       auto = await BtApi.getAutoConnect();
       notifyListeners();
     } catch (_) {}
-  }
-
-  Future<void> toggleAuto() async {
-    auto = await BtApi.setAutoConnect(!auto.enabled);
-    notifyListeners();
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    await refreshAuto();
   }
 
   Future<void> autoConnectNow() async {

@@ -102,14 +102,8 @@ class MainActivity : FlutterActivity() {
             }
             "isMonitorRunning" -> result.success(BtMonitorService.running)
             "getAutoConnect" -> result.success(AutoConnect.status())
-            "setAutoConnect" -> {
-                val on = call.argument<Boolean>("enabled") ?: false
-                AutoConnect.setEnabled(on)
-                if (on) AutoConnectService.start(this) else AutoConnectService.stop(this)
-                result.success(AutoConnect.status())
-            }
             "autoConnectNow" -> {
-                AutoConnect.startWindow("prova manuale", AutoConnect.WINDOW_MANUAL_MS, manual = true)
+                AutoConnectService.start(this)
                 result.success(true)
             }
             "getEvents" -> result.success(EventStore.all())

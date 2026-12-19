@@ -73,14 +73,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
     final a = app.auto;
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     final String status;
-    if (!a.enabled) {
-      status = 'Spenta.';
-    } else if (app.targetAddress == null) {
-      status = 'Scegli prima il dispositivo da monitorare in Dispositivi.';
+    if (app.targetAddress == null) {
+      status = 'Scegli prima l\'autoradio in Dispositivi e impostala come monitorata.';
     } else if (a.windowActive) {
-      status = 'In corso (${a.windowReason}) fino alle ${_hm(a.windowUntil!)} · tentativi: ${a.attempts}';
+      status = 'In corso fino alle ${_hm(a.windowUntil!)} · tentativi: ${a.attempts}';
     } else {
-      status = 'In attesa: parte quando perdi il Wi-Fi, metti in carica o la radio si fa viva.';
+      status = 'Parte solo quando lo chiedi tu e si ferma da sola. Senza aprire l\'app: tocca l\'icona "Connetti Alpine", che puoi trascinare in Home.';
     }
     return Card(
       margin: const EdgeInsets.all(12),
@@ -89,10 +87,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Icon(Icons.autorenew, color: a.enabled ? Colors.green.shade700 : null),
+            Icon(Icons.bluetooth_connected, color: a.windowActive ? Colors.green.shade700 : null),
             const SizedBox(width: 8),
-            Expanded(child: Text('Riconnessione automatica', style: Theme.of(context).textTheme.titleMedium)),
-            Switch(value: a.enabled, onChanged: (_) => app.toggleAuto()),
+            Expanded(child: Text('Connessione all\'autoradio', style: Theme.of(context).textTheme.titleMedium)),
           ]),
           const SizedBox(height: 4),
           Text(status),
@@ -109,11 +106,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
             OutlinedButton.icon(
               onPressed: app.targetAddress == null ? null : app.autoConnectNow,
               icon: const Icon(Icons.play_arrow),
-              label: const Text('Prova ora'),
-            ),
-            TextButton(
-              onPressed: () => BtApi.openSettings('battery'),
-              child: const Text('Batteria: senza restrizioni'),
+              label: const Text('Connetti ora'),
             ),
           ]),
         ]),

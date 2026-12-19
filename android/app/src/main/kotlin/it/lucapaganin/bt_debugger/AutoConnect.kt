@@ -16,10 +16,10 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Riconnessione avviata dal telefono. Con l'Alpine la connessione riesce quando la
+ * Connessione avviata dal telefono, solo su richiesta. Con l'Alpine la connessione riesce quando la
  * avvia il telefono (la link key viene rifiutata ma il pairing Just Works si rifà da
  * solo), mentre fallisce quando la avvia la radio. Qui, dentro una "finestra" aperta
- * da un trigger (Wi-Fi perso, carica, radio che si fa viva, prova manuale), il
+ * da un tocco (icona "Connetti Alpine" o pulsante nella scheda Monitor), il
  * telefono chiama la radio ogni [RETRY_MS] finché HFP o A2DP risultano connessi.
  *
  * Strategie, in ordine:
@@ -31,7 +31,6 @@ import java.util.UUID
  */
 object AutoConnect {
     private const val PREFS = "bt_debugger"
-    private const val KEY_ENABLED = "auto_enabled"
     private val HFP_UUID: UUID = UUID.fromString("0000111e-0000-1000-8000-00805f9b34fb")
 
     const val RETRY_MS = 30_000L
@@ -41,10 +40,10 @@ object AutoConnect {
     private const val REBOND_RECENT_MS = 5_000L
     /** Massimo di tentativi ravvicinati per finestra, poi si torna a [RETRY_MS]. */
     private const val MAX_FAST_RETRIES = 8
-    const val WINDOW_WIFI_MS = 20 * 60_000L
-    const val WINDOW_CHARGE_MS = 10 * 60_000L
-    const val WINDOW_RADIO_MS = 3 * 60_000L
-    const val WINDOW_MANUAL_MS = 5 * 60_000L
+    /** Durata massima dei tentativi dopo un tocco. */
+    const val WINDOW_MS = 3 * 60_000L
+    private const val PROXY_WAIT_MS = 200L
+    private const val PROXY_WAIT_TRIES = 15
     private const val SOCKET_TIMEOUT_MS = 25_000L
     private const val PROFILE_CHECK_MS = 12_000L
 
@@ -81,11 +80,10 @@ object AutoConnect {
 
     private fun prefs() = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isEnabled(): Boolean = prefs().getBoolean(KEY_ENABLED, false)
+    fun hasTarget(): Boolean = targetAddress() != null
 
-    fun setEnabled(on: Boolean) {
-        prefs().edit().putBoolean(KEY_ENABLED, on).apply()
-    }
+    /** Avvisato sul main thread quando i tentativi finiscono (true = collegata). */
+    var onFinished: ((Boolean) -> Unit)? = null
 
     private fun targetAddress(): String? = prefs().getString("target_address", null)
 
@@ -104,7 +102,6 @@ object AutoConnect {
     fun windowActive(): Boolean = windowUntil > System.currentTimeMillis()
 
     fun status(): Map<String, Any?> = mapOf(
-        "enabled" to isEnabled(),
         "serviceRunning" to AutoConnectService.running,
         "windowUntil" to windowUntil.takeIf { it > System.currentTimeMillis() },
         "windowReason" to windowReason,
@@ -142,51 +139,55 @@ object AutoConnect {
     // ---------------------------------------------------------------- finestra
 
     /**
-     * Apre (o prolunga) la finestra di tentativi. [firstDelayMs] lascia tempo alla radio
-     * di finire il suo tentativo prima di intervenire.
+     * Apre la finestra di tentativi; se è già aperta la prolunga e riprova subito.
+     * Dopo un avvio a freddo i proxy dei profili arrivano in ritardo: senza di loro non si
+     * può né sapere se la radio è già collegata né chiamare connect(), quindi si aspettano.
      */
-    fun startWindow(reason: String, durationMs: Long, firstDelayMs: Long = 0, manual: Boolean = false) {
-        main.post {
-            val d = targetDevice()
-            if (d == null) {
-                if (manual) log("AUTO_NO_TARGET", "Riconnessione automatica: nessun dispositivo monitorato. Sceglilo in Dispositivi.")
-                return@post
-            }
-            val name = BtRecorder.safeName(d)
-            if (isProfileConnected(d)) {
-                if (manual) log("AUTO_ALREADY", "Riconnessione: già connessa (${profilesText(d)})", d.address, name)
-                return@post
-            }
-            val now = System.currentTimeMillis()
-            val until = now + durationMs
-            val active = windowUntil > now
-            if (active) {
-                if (until > windowUntil) {
-                    windowUntil = until
-                    windowReason = reason
-                    log("AUTO_WINDOW_EXTEND", "Riconnessione: $reason → finestra prolungata fino alle ${timeFmt.format(Date(until))}", d.address, name)
-                }
-                return@post
-            }
-            windowUntil = until
-            windowReason = reason
-            attempts = 0
-            linkOkNoProfiles = 0
-            lastRebondAt = 0L
-            fastRetries = 0
-            fastPending = false
-            if (!recorderHeld) {
-                BtRecorder.acquire(ctx)
-                recorderHeld = true
-            }
-            log(
-                "AUTO_WINDOW_START",
-                "Riconnessione: $reason → il telefono chiama la radio ogni ${RETRY_MS / 1000} s fino alle ${timeFmt.format(Date(until))}",
-                d.address, name,
-            )
-            main.removeCallbacks(tick)
-            main.postDelayed(tick, firstDelayMs)
+    fun startWindow(reason: String) {
+        main.post { whenProxiesReady(PROXY_WAIT_TRIES) { openWindow(reason) } }
+    }
+
+    private fun whenProxiesReady(triesLeft: Int, then: () -> Unit) {
+        BtBridge.ensureProxies()
+        val ready = BtBridge.headsetProxy != null && BtBridge.a2dpProxy != null
+        if (ready || triesLeft <= 0) then()
+        else main.postDelayed({ whenProxiesReady(triesLeft - 1, then) }, PROXY_WAIT_MS)
+    }
+
+    private fun openWindow(reason: String) {
+        if (!AutoConnectService.running) return // fermata mentre si aspettavano i proxy
+        val d = targetDevice()
+        if (d == null) {
+            log("AUTO_NO_TARGET", "Connessione: nessun dispositivo monitorato. Sceglilo in Dispositivi.")
+            onFinished?.invoke(false)
+            return
         }
+        val name = BtRecorder.safeName(d)
+        if (isProfileConnected(d)) {
+            lastResult = "già connessa (${profilesText(d)})"
+            log("AUTO_ALREADY", "Connessione: $lastResult", d.address, name)
+            onFinished?.invoke(true)
+            return
+        }
+        val already = windowActive()
+        windowUntil = System.currentTimeMillis() + WINDOW_MS
+        windowReason = reason
+        linkOkNoProfiles = 0
+        lastRebondAt = 0L
+        fastRetries = 0
+        fastPending = false
+        if (!already) attempts = 0
+        if (!recorderHeld) {
+            BtRecorder.acquire(ctx)
+            recorderHeld = true
+        }
+        log(
+            "AUTO_WINDOW_START",
+            "Connessione: $reason → il telefono chiama la radio fino alle ${timeFmt.format(Date(windowUntil))}",
+            d.address, name,
+        )
+        main.removeCallbacks(tick)
+        main.post(tick)
     }
 
     /** Chiamata dal servizio quando un profilo del target cambia stato: verifica subito. */
@@ -221,11 +222,12 @@ object AutoConnect {
         main.removeCallbacks(checkOnly)
         lastResult = result
         val d = targetDevice()
-        log(if (ok) "AUTO_OK" else "AUTO_STOP", "Riconnessione: $result", d?.address, d?.let { BtRecorder.safeName(it) })
+        log(if (ok) "AUTO_OK" else "AUTO_STOP", "Connessione: $result", d?.address, d?.let { BtRecorder.safeName(it) })
         if (recorderHeld) {
             BtRecorder.release()
             recorderHeld = false
         }
+        onFinished?.invoke(ok)
     }
 
     /** Controllo di successo senza tentativo (dopo un cambio di profilo). */
