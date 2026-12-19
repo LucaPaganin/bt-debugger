@@ -80,6 +80,12 @@ class AutoConnectService : Service() {
                         // Lascia alla radio qualche secondo: se ce la fa da sola, la finestra si chiude al primo controllo.
                         AutoConnect.startWindow("la radio si è fatta viva", AutoConnect.WINDOW_RADIO_MS, firstDelayMs = 10_000)
                     }
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED ->
+                    if (AutoConnect.isTarget(deviceAddress(intent)) &&
+                        intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) == BluetoothDevice.BOND_BONDED
+                    ) {
+                        AutoConnect.onRebonded()
+                    }
                 BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED ->
                     if (AutoConnect.isTarget(deviceAddress(intent))) AutoConnect.onProfileChanged()
             }
@@ -121,6 +127,7 @@ class AutoConnectService : Service() {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
         }

@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.lang.reflect.InvocationTargetException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,6 +35,12 @@ object AutoConnect {
     private val HFP_UUID: UUID = UUID.fromString("0000111e-0000-1000-8000-00805f9b34fb")
 
     const val RETRY_MS = 30_000L
+    /** Attesa ridotta quando il tentativo è caduto subito dopo un nuovo pairing. */
+    const val FAST_RETRY_MS = 3_000L
+    /** Entro quanto dal nuovo pairing una caduta dei profili conta come "caduta per pairing". */
+    private const val REBOND_RECENT_MS = 5_000L
+    /** Massimo di tentativi ravvicinati per finestra, poi si torna a [RETRY_MS]. */
+    private const val MAX_FAST_RETRIES = 8
     const val WINDOW_WIFI_MS = 20 * 60_000L
     const val WINDOW_CHARGE_MS = 10 * 60_000L
     const val WINDOW_RADIO_MS = 3 * 60_000L
@@ -58,6 +65,10 @@ object AutoConnect {
     @Volatile private var socket: BluetoothSocket? = null
     private var recorderHeld = false
     private var linkOkNoProfiles = 0
+    private var lastRebondAt = 0L
+    private var fastRetries = 0
+    /** Un tentativo ravvicinato è già in coda: altri eventi non devono rimandarlo. */
+    private var fastPending = false
     /** null = non ancora provato, true = funziona, false = negato da Android. */
     private var systemConnectAllowed: Boolean? = null
 
@@ -161,6 +172,9 @@ object AutoConnect {
             windowReason = reason
             attempts = 0
             linkOkNoProfiles = 0
+            lastRebondAt = 0L
+            fastRetries = 0
+            fastPending = false
             if (!recorderHeld) {
                 BtRecorder.acquire(ctx)
                 recorderHeld = true
@@ -178,8 +192,20 @@ object AutoConnect {
     /** Chiamata dal servizio quando un profilo del target cambia stato: verifica subito. */
     fun onProfileChanged() {
         if (!windowActive()) return
-        main.removeCallbacks(tick)
+        main.removeCallbacks(checkOnly)
         main.post(checkOnly)
+    }
+
+    /**
+     * Chiamata dal servizio quando il target torna BONDED. Con l'Alpine il pairing si rifà a
+     * ogni connessione e spesso i profili cadono nello stesso istante: in quel caso si
+     * riprova dopo [FAST_RETRY_MS] invece di [RETRY_MS]. L'ordine fra questo evento e la
+     * caduta dei profili non è garantito, quindi si ricontrolla in entrambi i casi.
+     */
+    fun onRebonded() {
+        if (!windowActive()) return
+        lastRebondAt = SystemClock.elapsedRealtime()
+        onProfileChanged()
     }
 
     fun cancelWindow(reason: String) {
@@ -207,13 +233,23 @@ object AutoConnect {
         val d = targetDevice()
         if (d != null && isProfileConnected(d)) {
             endWindow("connessa dopo $attempts tentativi (${profilesText(d)})", ok = true)
-        } else if (windowActive()) {
-            main.postDelayed(tick, RETRY_MS)
+        } else if (d != null && windowActive() && !fastPending) {
+            val rebonded = lastRebondAt != 0L && SystemClock.elapsedRealtime() - lastRebondAt < REBOND_RECENT_MS
+            val fast = rebonded && !isProfileConnecting(d) && fastRetries < MAX_FAST_RETRIES
+            if (fast) {
+                lastRebondAt = 0L
+                fastRetries += 1
+                fastPending = true
+                log("AUTO_FAST_RETRY", "Caduta subito dopo il nuovo pairing: riprovo fra ${FAST_RETRY_MS / 1000} s", d.address, BtRecorder.safeName(d))
+            }
+            main.removeCallbacks(tick)
+            main.postDelayed(tick, if (fast) FAST_RETRY_MS else RETRY_MS)
         }
     }
 
     private val tick: Runnable = object : Runnable {
         override fun run() {
+            fastPending = false
             if (windowUntil == 0L) return
             val d = targetDevice()
             if (d == null) {
@@ -228,8 +264,9 @@ object AutoConnect {
                 endWindow("finestra scaduta dopo $attempts tentativi senza connessione", ok = false)
                 return
             }
-            if (!attempting && !isProfileConnecting(d)) attempt(d)
+            main.removeCallbacks(this)
             main.postDelayed(this, RETRY_MS)
+            if (!attempting && !isProfileConnecting(d) && d.bondState != BluetoothDevice.BOND_BONDING) attempt(d)
         }
     }
 
